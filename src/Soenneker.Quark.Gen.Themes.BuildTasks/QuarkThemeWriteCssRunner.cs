@@ -461,66 +461,32 @@ public class QuarkThemeWriteCssRunner : IQuarkThemeWriteCssRunner
         using var reader = new StringReader(data);
         while (reader.ReadLine() is { } line)
         {
-            int firstSep = line.IndexOf('|');
-            if (firstSep <= 0 || firstSep >= line.Length - 1)
-                continue;
-
-            int secondSep = line.IndexOf('|', firstSep + 1);
-            string typeName = line.Substring(0, firstSep)
-                                  .Trim();
-            string path = (secondSep == -1 ? line.Substring(firstSep + 1) : line.Substring(firstSep + 1, secondSep - firstSep - 1)).Trim();
-            var buildUnminified = true;
-            var buildMinified = true;
-            const string defaultTailwindOutputPath = "tailwind/quark-theme.generated.css";
-            string tailwindOutputPath = defaultTailwindOutputPath;
-            var buildTailwind = true;
-
-            if (secondSep != -1 && secondSep < line.Length - 1)
-            {
-                string rest = line.Substring(secondSep + 1);
-                int thirdSep = rest.IndexOf('|');
-                if (thirdSep >= 0)
-                {
-                    bool? u = ParseManifestBool(rest.Substring(0, thirdSep));
-                    string minifiedAndTailwind = thirdSep + 1 < rest.Length ? rest.Substring(thirdSep + 1) : "";
-                    int fourthSep = minifiedAndTailwind.IndexOf('|');
-                    string minifiedValue = fourthSep >= 0 ? minifiedAndTailwind.Substring(0, fourthSep) : minifiedAndTailwind;
-                    bool? m = ParseManifestBool(minifiedValue);
-                    buildUnminified = u ?? true;
-                    buildMinified = m ?? true;
-
-                    if (fourthSep >= 0 && fourthSep < minifiedAndTailwind.Length - 1)
-                    {
-                        string tailwindAndBuild = minifiedAndTailwind.Substring(fourthSep + 1);
-                        int fifthSep = tailwindAndBuild.IndexOf('|');
-                        string tailwindPath = (fifthSep >= 0 ? tailwindAndBuild.Substring(0, fifthSep) : tailwindAndBuild).Trim();
-                        if (!tailwindPath.IsNullOrWhiteSpace())
-                            tailwindOutputPath = tailwindPath;
-
-                        if (fifthSep >= 0 && fifthSep < tailwindAndBuild.Length - 1)
-                            buildTailwind = ParseManifestBool(tailwindAndBuild.Substring(fifthSep + 1)) ?? true;
-                    }
-                }
-            }
-
-            if (typeName.Length == 0 || path.Length == 0)
-                continue;
-
-            yield return new ManifestEntry(typeName, path, buildUnminified, buildMinified, tailwindOutputPath, buildTailwind);
+            if (TryParseManifestLine(line, out ManifestEntry entry))
+                yield return entry;
         }
     }
 
-    private static bool? ParseManifestBool(string value)
+    private static bool TryParseManifestLine(ReadOnlySpan<char> line, out ManifestEntry entry)
     {
-        value = value.Trim();
-        if (string.IsNullOrWhiteSpace(value))
-            return null;
-        if (string.Equals(value, "1", StringComparison.Ordinal) || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (string.Equals(value, "0", StringComparison.Ordinal) || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase))
+        entry = default;
+        Span<Range> fields = stackalloc Range[6];
+        int count = line.Split(fields, '|', StringSplitOptions.TrimEntries);
+        if (count < 2 || line[fields[0]].IsEmpty || line[fields[1]].IsEmpty)
             return false;
-        return null;
+
+        // Legacy manifests only specify build flags when both columns are present.
+        bool unminified = count < 4 || ParseManifestBool(line[fields[2]]);
+        bool minified = count < 4 || ParseManifestBool(line[fields[3]]);
+        string tailwindPath = count >= 5 && !line[fields[4]].IsEmpty
+            ? line[fields[4]].ToString()
+            : "tailwind/quark-theme.generated.css";
+        bool tailwind = count < 6 || ParseManifestBool(line[fields[5]]);
+        entry = new ManifestEntry(line[fields[0]].ToString(), line[fields[1]].ToString(), unminified, minified, tailwindPath, tailwind);
+        return true;
     }
+
+    private static bool ParseManifestBool(ReadOnlySpan<char> value) =>
+        !value.SequenceEqual("0") && !value.Equals("false", StringComparison.OrdinalIgnoreCase);
 
     private async ValueTask AtomicWriteUtf8NoBom(string path, string content, CancellationToken cancellationToken)
     {
