@@ -92,18 +92,24 @@ namespace Soenneker.Quark.Gen.Themes
                     return;
                 }
 
-                var entries = new List<(string ThemeTypeName, string OutputPath, bool BuildUnminified, bool BuildMinified, string TailwindOutputPath, bool BuildTailwind)>(suiteCandidates.Length + generatorCandidates.Length);
-                foreach (Candidate candidate in MergeCandidates(suiteCandidates, generatorCandidates))
-                {
-                    if (candidate.Error != CandidateError.None)
-                    {
-                        spc.ReportDiagnostic(Diagnostic.Create(candidate.Error == CandidateError.MissingOutputPath ? _missingOutputPath : _themeFactoryMissing,
-                            candidate.Location, candidate.ClassName));
-                        continue;
-                    }
+                var entries = new List<Candidate>(suiteCandidates.Length + generatorCandidates.Length);
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                AddCandidates(suiteCandidates);
+                AddCandidates(generatorCandidates);
 
-                    entries.Add((candidate.TypeName, candidate.OutputPath, candidate.BuildUnminified, candidate.BuildMinified,
-                        candidate.TailwindOutputPath, candidate.BuildTailwind));
+                void AddCandidates(ImmutableArray<Candidate> candidates)
+                {
+                    foreach (Candidate candidate in candidates)
+                    {
+                        if (!seen.Add(candidate.TypeName)) continue;
+                        if (candidate.Error != CandidateError.None)
+                        {
+                            spc.ReportDiagnostic(Diagnostic.Create(candidate.Error == CandidateError.MissingOutputPath ? _missingOutputPath : _themeFactoryMissing,
+                                candidate.Location, candidate.ClassName));
+                            continue;
+                        }
+                        entries.Add(candidate);
+                    }
                 }
 
                 EmitManifest(spc, entries);
@@ -125,37 +131,6 @@ namespace Soenneker.Quark.Gen.Themes
             (string tailwindPath, bool tailwind) = GetTailwindOptions(attribute);
             return new Candidate(GetFullyQualifiedName(type), type.Name, path?.Trim() ?? string.Empty,
                 unminified, minified, tailwindPath, tailwind, error, error == CandidateError.None ? null : type.Locations.FirstOrDefault());
-        }
-
-        private static IEnumerable<Candidate> MergeCandidates(
-            ImmutableArray<Candidate> suiteCandidates,
-            ImmutableArray<Candidate> generatorCandidates)
-        {
-            if (suiteCandidates.IsDefaultOrEmpty && generatorCandidates.IsDefaultOrEmpty)
-                return Array.Empty<Candidate>();
-
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            var merged = new List<Candidate>(suiteCandidates.Length + generatorCandidates.Length);
-
-            AddCandidates(suiteCandidates, merged, seen);
-            AddCandidates(generatorCandidates, merged, seen);
-
-            return merged;
-        }
-
-        private static void AddCandidates(
-            ImmutableArray<Candidate> candidates,
-            List<Candidate> merged,
-            HashSet<string> seen)
-        {
-            if (candidates.IsDefaultOrEmpty)
-                return;
-
-            foreach (Candidate candidate in candidates)
-            {
-                if (seen.Add(candidate.TypeName))
-                    merged.Add(candidate);
-            }
         }
 
         private static bool TryGetThemeFactoryMember(INamedTypeSymbol classSymbol, INamedTypeSymbol themeType, INamedTypeSymbol? serviceProviderType)
@@ -198,7 +173,7 @@ namespace Soenneker.Quark.Gen.Themes
             return SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, serviceProviderType);
         }
 
-        private static void EmitManifest(SourceProductionContext context, List<(string ThemeTypeName, string OutputPath, bool BuildUnminified, bool BuildMinified, string TailwindOutputPath, bool BuildTailwind)> entries)
+        private static void EmitManifest(SourceProductionContext context, List<Candidate> entries)
         {
             // Each line: {ThemeTypeName}|{OutputPath}|{BuildUnminified}|{BuildMinified}|{TailwindOutputPath}|{BuildTailwind}
             // Keep it stable + dead simple to parse at runtime.
@@ -206,7 +181,10 @@ namespace Soenneker.Quark.Gen.Themes
 
             for (var i = 0; i < entries.Count; i++)
             {
-                (string themeTypeName, string outputPath, bool buildUnminified, bool buildMinified, string tailwindOutputPath, bool buildTailwind) = entries[i];
+                Candidate entry = entries[i];
+                string themeTypeName = entry.TypeName;
+                string outputPath = entry.OutputPath;
+                string tailwindOutputPath = entry.TailwindOutputPath;
 
                 if (themeTypeName.Length == 0 || outputPath.Length == 0)
                     continue;
@@ -220,13 +198,13 @@ namespace Soenneker.Quark.Gen.Themes
                 sb.Append('|');
                 sb.Append(outputPath);
                 sb.Append('|');
-                sb.Append(buildUnminified ? "1" : "0");
+                sb.Append(entry.BuildUnminified ? "1" : "0");
                 sb.Append('|');
-                sb.Append(buildMinified ? "1" : "0");
+                sb.Append(entry.BuildMinified ? "1" : "0");
                 sb.Append('|');
                 sb.Append(tailwindOutputPath);
                 sb.Append('|');
-                sb.Append(buildTailwind ? "1" : "0");
+                sb.Append(entry.BuildTailwind ? "1" : "0");
                 sb.Append('\n');
             }
 

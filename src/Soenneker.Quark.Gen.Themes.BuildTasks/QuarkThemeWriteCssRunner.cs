@@ -8,7 +8,7 @@ using Soenneker.Utils.File.Abstract;
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
+using System.Buffers;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text;
@@ -111,7 +111,7 @@ public class QuarkThemeWriteCssRunner : IQuarkThemeWriteCssRunner
             if (buildTailwind && tailwindGen is null)
                 _logger.LogWarning("Missing type Soenneker.Quark.ThemeTailwindCssGenerator. Tailwind token CSS generation will be skipped.");
 
-            List<ManifestEntry> entries = ParseManifest(manifest).ToList();
+            List<ManifestEntry> entries = ParseManifest(manifest);
             _logger.LogInformation("Processing {EntryCount} theme manifest entries.", entries.Count);
 
             foreach (ManifestEntry entry in entries)
@@ -143,7 +143,7 @@ public class QuarkThemeWriteCssRunner : IQuarkThemeWriteCssRunner
                     continue;
                 }
 
-                string? componentCss = GenerateCss(themeInstance, componentsGen);
+                string? componentCss = buildUnminified || buildMinified ? GenerateCss(themeInstance, componentsGen) : null;
                 if (componentCss is null)
                 {
                     _logger.LogInformation("Component CSS generation returned no content for {ThemeTypeName}.", entry.ThemeTypeName);
@@ -156,7 +156,6 @@ public class QuarkThemeWriteCssRunner : IQuarkThemeWriteCssRunner
 
                     // Two files: base.css (unminified) and base.min.css (minified). Write each only when its flag is true.
                     string unminifiedPath = GetBaseCssPath(outputPath);
-                    string minifiedPath = GetMinifiedPath(unminifiedPath);
 
                     if (buildUnminified)
                     {
@@ -166,6 +165,7 @@ public class QuarkThemeWriteCssRunner : IQuarkThemeWriteCssRunner
 
                     if (buildMinified)
                     {
+                        string minifiedPath = GetMinifiedPath(unminifiedPath);
                         _logger.LogInformation("Writing minified theme CSS for {ThemeTypeName} to {OutputPath}.", entry.ThemeTypeName, minifiedPath);
                         string minifiedCss = await _cssMinifier.Minify(componentCss, cancellationToken).NoSync();
                         await AtomicWriteUtf8NoBom(minifiedPath, minifiedCss, cancellationToken).NoSync();
@@ -455,15 +455,14 @@ public class QuarkThemeWriteCssRunner : IQuarkThemeWriteCssRunner
     }
 
 
-    private static IEnumerable<ManifestEntry> ParseManifest(string data)
+    private static List<ManifestEntry> ParseManifest(string data)
     {
-        // Each line: ThemeTypeName|OutputPath|BuildUnminified|BuildMinified|TailwindOutputPath|BuildTailwind
-        using var reader = new StringReader(data);
-        while (reader.ReadLine() is { } line)
-        {
-            if (TryParseManifestLine(line, out ManifestEntry entry))
-                yield return entry;
-        }
+        var entries = new List<ManifestEntry>();
+        ReadOnlySpan<char> text = data;
+        foreach (Range line in text.SplitAny("\r\n"))
+            if (TryParseManifestLine(text[line], out ManifestEntry entry))
+                entries.Add(entry);
+        return entries;
     }
 
     private static bool TryParseManifestLine(ReadOnlySpan<char> line, out ManifestEntry entry)
@@ -500,13 +499,31 @@ public class QuarkThemeWriteCssRunner : IQuarkThemeWriteCssRunner
         await _directoryUtil.Create(dir, true, cancellationToken)
                             .NoSync();
 
-        if (await _fileUtil.Exists(path, cancellationToken).NoSync())
-        {
-            string existing = await _fileUtil.Read(path, log: false, cancellationToken).NoSync();
-            if (string.Equals(existing, content, StringComparison.Ordinal))
-                return;
-        }
+        if (await _fileUtil.Exists(path, cancellationToken).NoSync() && await Matches(path, content, cancellationToken).NoSync())
+            return;
 
         await _fileUtil.WriteAtomically(path, content, log: false, cancellationToken).NoSync();
+    }
+
+    private async ValueTask<bool> Matches(string path, string content, CancellationToken token)
+    {
+        using var reader = new StreamReader(_fileUtil.OpenRead(path, log: false));
+        char[] buffer = ArrayPool<char>.Shared.Rent(8192);
+        try
+        {
+            int offset = 0;
+            int count;
+            while ((count = await reader.ReadAsync(buffer.AsMemory(), token).NoSync()) > 0)
+            {
+                if (count > content.Length - offset || !content.AsSpan(offset, count).SequenceEqual(buffer.AsSpan(0, count)))
+                    return false;
+                offset += count;
+            }
+            return offset == content.Length;
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(buffer);
+        }
     }
 }
