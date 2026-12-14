@@ -14,7 +14,7 @@
 
     <ItemGroup>
         <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.1" />
-        <PackageReference Include="Soenneker.Css.Minify" Version="11.0.262" />
+        <PackageReference Include="Soenneker.Css.Minify" Version="11.0.265" />
     </ItemGroup>
     <ItemGroup>
     </ItemGroup>
