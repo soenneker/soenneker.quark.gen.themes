@@ -75,8 +75,4 @@
             <None Include="$(_QuarkThemeBuildTasksOutputDir)\runtimes\win\lib\net11.0\*.*" Pack="true" PackagePath="buildTransitive/runtimes/win/lib/net11.0/" Condition="Exists('$(_QuarkThemeBuildTasksOutputDir)\runtimes\win\lib\net11.0')" />
         </ItemGroup>
     </Target>
-    <ItemGroup>
-        <AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
-        <AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
-    </ItemGroup>
 </Project>

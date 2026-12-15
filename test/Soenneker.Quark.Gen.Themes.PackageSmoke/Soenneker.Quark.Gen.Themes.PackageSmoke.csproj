@@ -3,7 +3,7 @@
     <TargetFramework>net11.0</TargetFramework>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
-    <ThemePackageVersion Condition="'$(BUILD_VERSION)' == ''">11.0.383</ThemePackageVersion>
+    <ThemePackageVersion Condition="'$(BUILD_VERSION)' == ''">1.0.0</ThemePackageVersion>
     <ThemePackageVersion Condition="'$(BUILD_VERSION)' != ''">$(BUILD_VERSION)</ThemePackageVersion>
     <RestoreAdditionalProjectSources>$(MSBuildThisFileDirectory)../../artifacts;$(RestoreAdditionalProjectSources)</RestoreAdditionalProjectSources>
   </PropertyGroup>
