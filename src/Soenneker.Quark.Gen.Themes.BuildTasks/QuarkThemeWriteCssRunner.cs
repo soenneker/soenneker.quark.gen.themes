@@ -265,7 +265,7 @@ public class QuarkThemeWriteCssRunner : IQuarkThemeWriteCssRunner
         string dir = Path.GetDirectoryName(outputPath) ?? ".";
         string fileName = Path.GetFileName(outputPath);
         if (fileName.EndsWith(".min.css", StringComparison.OrdinalIgnoreCase))
-            fileName = fileName.Substring(0, fileName.Length - 7) + ".css"; // .min.css -> .css
+            fileName = string.Concat(fileName.AsSpan(0, fileName.Length - 7), ".css"); // .min.css -> .css
         return Path.Combine(dir, fileName);
     }
 
@@ -279,9 +279,7 @@ public class QuarkThemeWriteCssRunner : IQuarkThemeWriteCssRunner
         int lastDot = fileName.LastIndexOf('.');
         if (lastDot <= 0)
             return Path.Combine(dir, fileName + ".min");
-        string nameWithoutExt = fileName.Substring(0, lastDot);
-        string ext = fileName.Substring(lastDot);
-        return Path.Combine(dir, nameWithoutExt + ".min" + ext);
+        return Path.Combine(dir, fileName.Insert(lastDot, ".min"));
     }
 
     private static string? ReadManifest(Assembly asm)
