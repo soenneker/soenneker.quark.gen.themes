@@ -88,10 +88,6 @@ public class QuarkThemeWriteCssRunner : IQuarkThemeWriteCssRunner
             var loadContext = new ProbingLoadContext(targetDir);
             Assembly asm = loadContext.LoadFromAssemblyPath(targetPath);
 
-            // Load referenced assemblies (e.g. Soenneker.Quark.Suite) into the same context so generator types are found
-            _logger.LogInformation("Loading referenced assemblies for theme generation...");
-            await LoadReferencedAssemblies(loadContext, targetDir, asm.GetReferencedAssemblies(), cancellationToken).NoSync();
-
             _logger.LogInformation("Reading embedded theme manifest...");
             string? manifest = ReadManifest(asm);
 
@@ -101,12 +97,20 @@ public class QuarkThemeWriteCssRunner : IQuarkThemeWriteCssRunner
                 return 0; // nothing to do
             }
 
+            // Probe Quark assemblies first. Custom deployments may provide generators in other references.
+            AssemblyName[] references = asm.GetReferencedAssemblies();
+            await LoadReferencedAssemblies(loadContext, targetDir, references, true, cancellationToken).NoSync();
             Type? componentsGen = FindLoadedType(loadContext, "Soenneker.Quark.ComponentsCssGenerator");
-
+            Type? tailwindGen = buildTailwind ? FindLoadedType(loadContext, "Soenneker.Quark.ThemeTailwindCssGenerator") : null;
+            if (componentsGen is null || (buildTailwind && tailwindGen is null))
+            {
+                await LoadReferencedAssemblies(loadContext, targetDir, references, false, cancellationToken).NoSync();
+                componentsGen ??= FindLoadedType(loadContext, "Soenneker.Quark.ComponentsCssGenerator");
+                if (buildTailwind)
+                    tailwindGen ??= FindLoadedType(loadContext, "Soenneker.Quark.ThemeTailwindCssGenerator");
+            }
             if (componentsGen is null)
                 return Fail("Missing required type: Soenneker.Quark.ComponentsCssGenerator");
-
-            Type? tailwindGen = buildTailwind ? FindLoadedType(loadContext, "Soenneker.Quark.ThemeTailwindCssGenerator") : null;
 
             if (buildTailwind && tailwindGen is null)
                 _logger.LogWarning("Missing type Soenneker.Quark.ThemeTailwindCssGenerator. Tailwind token CSS generation will be skipped.");
@@ -296,7 +300,7 @@ public class QuarkThemeWriteCssRunner : IQuarkThemeWriteCssRunner
         return null;
     }
 
-    private async ValueTask LoadReferencedAssemblies(ProbingLoadContext context, string targetDir, IEnumerable<AssemblyName> refs,
+    private async ValueTask LoadReferencedAssemblies(ProbingLoadContext context, string targetDir, IEnumerable<AssemblyName> refs, bool quarkOnly,
         CancellationToken cancellationToken)
     {
         string frameworkDir = Path.Combine(targetDir, "wwwroot", "_framework");
@@ -304,7 +308,7 @@ public class QuarkThemeWriteCssRunner : IQuarkThemeWriteCssRunner
         foreach (AssemblyName refName in refs)
         {
             string? name = refName.Name;
-            if (name.IsNullOrWhiteSpace())
+            if (name.IsNullOrWhiteSpace() || name.StartsWith("Soenneker.Quark", StringComparison.OrdinalIgnoreCase) != quarkOnly)
                 continue;
 
             string candidate = Path.Combine(targetDir, name + ".dll");
